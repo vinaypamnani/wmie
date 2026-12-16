@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using System.Collections.ObjectModel;
 using WmiExplorer.Common.Base;
+using WmiExplorer.Common.Helpers;
 using WmiExplorer.Common.Logging;
 using WmiExplorer.Models;
 using WmiExplorer.Presentation.ViewModels.Helpers;
@@ -171,10 +172,10 @@ public partial class WmiInstanceViewModel : MessagingViewModelBase, IDisposable
     /// Command to copy the instance MOF to clipboard, with or without amended qualifiers.
     /// </summary>
     [RelayCommand]
-    private void CopyInstanceMof(object? parameter = null)
+    private async Task CopyInstanceMofAsync(object? parameter = null)
     {
         bool useAmendedQualifiers = CommandParameterHelper.ParseBool(parameter, true);
-        if (TryGetInstanceMof(useAmendedQualifiers, out var mof) && mof != null)
+        if (await GetInstanceMofAsync(useAmendedQualifiers) is string mof)
         {
             _applicationService.CopyToClipboard(mof);
             PublishSuccessState($"Instance MOF copied to clipboard (amended qualifiers: {useAmendedQualifiers})");
@@ -464,12 +465,17 @@ public partial class WmiInstanceViewModel : MessagingViewModelBase, IDisposable
     /// Command to refresh the instance and update the property grid.
     /// </summary>
     [RelayCommand]
-    private void RefreshInstance()
+    private async Task RefreshInstanceAsync()
     {
         try
         {
-            // Always reload the instance data
-            _wmiService.RefreshInstanceAsync(_wmiInstance.ActualObject);
+            // Always reload the instance data. Synchronous mode logs the error and returns null on failure.
+            if (await _wmiService.RefreshInstanceAsync(_wmiInstance.ActualObject) == null)
+            {
+                SetStatusAndPublish(ItemStatus, LoadState.Error, $"Failed to refresh instance: {InstanceName}. See the log for details.");
+                return;
+            }
+
             SetStatusAndPublish(ItemStatus, LoadState.Success, $"Instance refreshed: {InstanceName}");
 
             // Refresh the property grid to reflect updated values
@@ -488,10 +494,10 @@ public partial class WmiInstanceViewModel : MessagingViewModelBase, IDisposable
     /// Command to show the instance MOF in a dialog, with or without amended qualifiers.
     /// </summary>
     [RelayCommand]
-    private void ShowInstanceMof(object? parameter = null)
+    private async Task ShowInstanceMofAsync(object? parameter = null)
     {
         bool useAmendedQualifiers = CommandParameterHelper.ParseBool(parameter, true);
-        if (TryGetInstanceMof(useAmendedQualifiers, out var mof) && mof != null)
+        if (await GetInstanceMofAsync(useAmendedQualifiers) is string mof)
         {
             var dialog = new WmiExplorer.Presentation.Views.Dialogs.MofViewerDialog(mof)
             {
@@ -502,42 +508,27 @@ public partial class WmiInstanceViewModel : MessagingViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Retrieves the MOF representation of the instance, handling UseAmendedQualifiers and error reporting.
+    /// Retrieves the MOF representation of the instance, or null if it failed (the error is reported to the user).
     /// </summary>
     /// <param name="useAmendedQualifiers">Whether to use amended qualifiers.</param>
-    /// <param name="mof">The resulting MOF string, or null if failed.</param>
-    /// <returns>True if successful, false otherwise.</returns>
-    private bool TryGetInstanceMof(bool useAmendedQualifiers, out string? mof)
+    private async Task<string?> GetInstanceMofAsync(bool useAmendedQualifiers)
     {
-        mof = null;
         try
         {
             var managementObject = _wmiInstance.ActualObject;
             if (managementObject == null)
             {
                 PublishErrorState("Instance data is not loaded.");
-                return false;
+                return null;
             }
 
-            // Store the original value to restore after operation
-            bool originalValue = managementObject.Options.UseAmendedQualifiers;
-            managementObject.Options.UseAmendedQualifiers = useAmendedQualifiers;
-
-            // Get the MOF representation of the instance
-            _wmiService.RefreshInstanceAsync(managementObject);
-            mof = managementObject.GetText(System.Management.TextFormat.Mof);
-
-            // Restore the original value
-            managementObject.Options.UseAmendedQualifiers = originalValue;
-            _wmiService.RefreshInstanceAsync(managementObject);
-
-            return true;
+            return await WmiServiceHelpers.GetMofAsync(_wmiService, managementObject, useAmendedQualifiers);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to get instance MOF for: {InstanceName}", InstanceName);
             PublishErrorState($"Failed to get instance MOF: {ex.Message}", ex);
-            return false;
+            return null;
         }
     }
 

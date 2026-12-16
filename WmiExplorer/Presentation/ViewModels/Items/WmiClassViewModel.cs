@@ -351,10 +351,10 @@ public partial class WmiClassViewModel : MessagingViewModelBase
     /// Command to copy the class MOF to clipboard, with or without amended qualifiers.
     /// </summary>
     [RelayCommand]
-    private void CopyClassMof(object? parameter)
+    private async Task CopyClassMofAsync(object? parameter)
     {
         bool useAmendedQualifiers = CommandParameterHelper.ParseBool(parameter, true);
-        if (TryGetClassMof(useAmendedQualifiers, out var mof) && mof != null)
+        if (await GetClassMofAsync(useAmendedQualifiers) is string mof)
         {
             _applicationService.CopyToClipboard(mof);
             PublishSuccessState($"Class MOF copied to clipboard (amended qualifiers: {useAmendedQualifiers})");
@@ -711,10 +711,10 @@ public partial class WmiClassViewModel : MessagingViewModelBase
     }
 
     [RelayCommand]
-    private void ShowClassMof(object? parameter)
+    private async Task ShowClassMofAsync(object? parameter)
     {
         bool useAmendedQualifiers = CommandParameterHelper.ParseBool(parameter, true);
-        if (TryGetClassMof(useAmendedQualifiers, out var mof) && mof != null)
+        if (await GetClassMofAsync(useAmendedQualifiers) is string mof)
         {
             Log.Information("Showing MOF viewer dialog for {ClassName}", ClassName);
             var dialog = new WmiExplorer.Presentation.Views.Dialogs.MofViewerDialog(mof)
@@ -726,42 +726,27 @@ public partial class WmiClassViewModel : MessagingViewModelBase
     }
 
     /// <summary>
-    /// Retrieves the MOF representation of the class, handling UseAmendedQualifiers and error reporting.
+    /// Retrieves the MOF representation of the class, or null if it failed (the error is reported to the user).
     /// </summary>
     /// <param name="useAmendedQualifiers">Whether to use amended qualifiers.</param>
-    /// <param name="mof">The resulting MOF string, or null if failed.</param>
-    /// <returns>True if successful, false otherwise.</returns>
-    private bool TryGetClassMof(bool useAmendedQualifiers, out string? mof)
+    private async Task<string?> GetClassMofAsync(bool useAmendedQualifiers)
     {
-        mof = null;
         try
         {
             var managementClass = _wmiClass.ActualClass;
             if (managementClass == null)
             {
                 PublishErrorState("Class data is not loaded.");
-                return false;
+                return null;
             }
 
-            // Store the original value to restore after operation
-            bool originalValue = managementClass.Options.UseAmendedQualifiers;
-            managementClass.Options.UseAmendedQualifiers = useAmendedQualifiers;
-
-            // Get the MOF representation of the class
-            _wmiService.RefreshClassAsync(managementClass);
-            mof = managementClass.GetText(System.Management.TextFormat.Mof);
-
-            // Restore the original value
-            managementClass.Options.UseAmendedQualifiers = originalValue;
-            _wmiService.RefreshClassAsync(managementClass);
-
-            return true;
+            return await WmiServiceHelpers.GetMofAsync(_wmiService, managementClass, useAmendedQualifiers);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to get class MOF for: {ClassName}", ClassName);
             PublishErrorState($"Failed to get class MOF: {ex.Message}", ex);
-            return false;
+            return null;
         }
     }
 
