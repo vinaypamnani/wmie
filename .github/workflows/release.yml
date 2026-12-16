@@ -119,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           $generatedNotes = Get-Content -Path "release-notes-generated.txt" -Raw
-          $downloadsSection = "`n`n## Downloads`n`n- **WmiExplorer**: Framework-dependent single file deployment (Requires .NET runtime installed)`n- **Standalone**: Self-contained single file deployment (Does not require .NET runtime installed)"
+          $downloadsSection = "`n`n## Downloads`n`n- **WmiExplorer**: Framework-dependent single file deployment. **Requires the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)**, including when updating from within the app`n- **Standalone**: Self-contained single file deployment (Does not require .NET runtime installed)"
 
           $combinedBody = $generatedNotes + $downloadsSection
           # Write combined body to file
