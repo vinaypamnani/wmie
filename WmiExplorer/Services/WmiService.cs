@@ -18,7 +18,6 @@ public class WmiService : IWmiService, IDisposable
     private static readonly TimeSpan ClassResponseTimeout = TimeSpan.FromSeconds(60);
 
     private readonly ICacheService _cacheService;
-    private readonly List<IDisposable> _disposables = new();
 
     // Cache for provider instances per namespace - using ConcurrentDictionary to avoid lock contention
     private readonly ConcurrentDictionary<string, Dictionary<string, ManagementObject>> _providerCache = new(StringComparer.OrdinalIgnoreCase);
@@ -507,14 +506,6 @@ public class WmiService : IWmiService, IDisposable
     }
 
     /// <summary>
-    /// Finalizer to ensure resources are cleaned up
-    /// </summary>
-    ~WmiService()
-    {
-        Dispose(false);
-    }
-
-    /// <summary>
     /// Caches lightweight class metadata for a namespace.
     /// </summary>
     private async Task CacheNamespaceClassMetadata(string namespacePath, IEnumerable<ManagementObject> classes)
@@ -724,6 +715,9 @@ public class WmiService : IWmiService, IDisposable
 
             if (completedTask == timeoutTask)
             {
+                // Cancelling also completes the timeout task; don't report that as a timeout
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // Operation timed out
                 throw new OperationCanceledException($"WMI synchronous operation timed out after {timeoutMs}ms - this may indicate a very large result set or unresponsive WMI provider");
             }
@@ -762,7 +756,6 @@ public class WmiService : IWmiService, IDisposable
         {
             if (e.NewObject is ManagementBaseObject result)
             {
-                _disposables.Add(result);
                 tcs.TrySetResult(result);
             }
             else
@@ -832,7 +825,6 @@ public class WmiService : IWmiService, IDisposable
     {
         var query = new ObjectQuery(queryString);
         var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
-        _disposables.Add(searcher);
         try
         {
             return await PerformWmiOperationAsync(obs => searcher.Get(obs), cancellationToken, firstResponseTimeout);
@@ -858,25 +850,12 @@ public class WmiService : IWmiService, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var result = new List<ManagementObject>();
         var query = new ObjectQuery(queryString);
-        var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
-        _disposables.Add(searcher);
-
-        ManagementObjectCollection? collection = null;
-        try
+        using var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
+        using var collection = searcher.Get();
+        foreach (ManagementObject obj in collection)
         {
-            collection = searcher.Get();
-            _disposables.Add(collection);
-
-            foreach (ManagementObject obj in collection)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                _disposables.Add(obj);
-                result.Add(obj);
-            }
-        }
-        finally
-        {
-            collection?.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+            result.Add(obj);
         }
         return result;
     }
@@ -982,7 +961,6 @@ public class WmiService : IWmiService, IDisposable
             firstResponse.TrySetResult();
             if (e.NewObject is ManagementObject obj)
             {
-                _disposables.Add(obj);
                 result.Add(obj);
             }
         };
@@ -1322,12 +1300,7 @@ public class WmiService : IWmiService, IDisposable
         {
             if (disposing)
             {
-                foreach (var disposable in _disposables)
-                {
-                    disposable?.Dispose();
-                }
-                _disposables.Clear();
-
+                // Query results belong to the caller; only the provider cache is ours.
                 // Clear provider cache
                 ClearAllProviderCaches();
             }
