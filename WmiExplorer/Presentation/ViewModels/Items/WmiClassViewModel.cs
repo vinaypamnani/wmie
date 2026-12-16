@@ -80,6 +80,12 @@ public partial class WmiClassViewModel : MessagingViewModelBase
             {
                 OnPropertyChanged(nameof(Tooltip));
             }
+
+            if (e.PropertyName == nameof(ItemStatus.LoadState))
+            {
+                LoadInstancesCommand.NotifyCanExecuteChanged();
+                CancelInstanceLoadCommand.NotifyCanExecuteChanged();
+            }
         };
 
         // The collection view is used for filtering and sorting instances in the UI.
