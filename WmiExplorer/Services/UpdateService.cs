@@ -242,10 +242,7 @@ public class UpdateService
                         }
 
                         // Download the asset
-                        using var assetResponse = await _httpClient.GetAsync(downloadUrl);
-                        assetResponse.EnsureSuccessStatusCode();
-                        using var fs = File.Create(destinationPath);
-                        await assetResponse.Content.CopyToAsync(fs);
+                        await DownloadFileAsync(_httpClient, downloadUrl, destinationPath);
                         Log.Information($"Downloaded asset '{assetName}' to '{destinationPath}'.");
                         return true;
                     }
@@ -324,6 +321,19 @@ public class UpdateService
             }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Downloads a file. HttpClient.Timeout (100 seconds by default) only covers the response headers here,
+    /// so a slow connection can finish a large download; the overall limit stops a stalled one.
+    /// </summary>
+    internal static async Task DownloadFileAsync(HttpClient httpClient, string url, string destinationPath)
+    {
+        using var overallLimit = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        using var response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, overallLimit.Token);
+        response.EnsureSuccessStatusCode();
+        using var file = File.Create(destinationPath);
+        await response.Content.CopyToAsync(file, overallLimit.Token);
     }
 
     /// <summary>

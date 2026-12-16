@@ -1,9 +1,33 @@
 using System.Management;
+using WmiExplorer.Common.Logging;
+using WmiExplorer.Services;
 
 namespace WmiExplorer.Common.Helpers;
 
 public static class WmiServiceHelpers
 {
+    /// <summary>
+    /// Gets the MOF text of a class or instance, reading a fresh copy so the original object is left untouched.
+    /// Falls back to the already loaded data if the provider can't return the object again.
+    /// </summary>
+    public static async Task<string> GetMofAsync(IWmiService wmiService, ManagementObject source, bool useAmendedQualifiers)
+    {
+        var options = new ObjectGetOptions { UseAmendedQualifiers = useAmendedQualifiers };
+        using var fresh = source is ManagementClass
+            ? new ManagementClass(source.Scope, source.Path, options)
+            : new ManagementObject(source.Scope, source.Path, options);
+        try
+        {
+            if (await wmiService.RefreshInstanceAsync(fresh) != null)
+                return fresh.GetText(TextFormat.Mof);
+        }
+        catch (ManagementException ex)
+        {
+            Log.Warning(ex, "Could not reload {Path} for MOF, using the loaded data", source.Path?.Path ?? "Unknown");
+        }
+        return source.GetText(TextFormat.Mof);
+    }
+
     public static string ExtractWmiErrorInformation(ManagementBaseObject? statusObject, ManagementStatus status)
     {
         try

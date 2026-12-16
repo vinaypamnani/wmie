@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Globalization;
 using System.IO;
 using WmiExplorer.Common.Cache;
 using WmiExplorer.Common.Logging;
@@ -114,7 +115,7 @@ public class CacheService : ICacheService
             {
                 var nsId = reader.GetInt32(0);
                 var nsPath = reader.GetString(1);
-                var lastUpdated = DateTime.Parse(reader.GetString(2));
+                var lastUpdated = ParseTimestamp(reader.GetString(2));
                 namespacesData.Add((nsId, nsPath, lastUpdated));
             }
             await reader.CloseAsync().ConfigureAwait(false);
@@ -232,6 +233,12 @@ public class CacheService : ICacheService
             Log.Error(ex, "Error updating namespace cache for {NamespacePath}", namespaceCache.NamespacePath);
         }
     }
+
+    /// <summary>
+    /// Parses a UTC timestamp stored in round-trip ("o") format. A plain DateTime.Parse would convert it to local time.
+    /// </summary>
+    internal static DateTime ParseTimestamp(string value) =>
+        DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 
     private void CreateDatabase()
     {

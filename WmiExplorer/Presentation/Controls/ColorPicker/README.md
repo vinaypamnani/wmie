@@ -103,7 +103,7 @@ picker.ShowAlphaChannel = true;
 
 ## Dependencies
 
-- .NET 8.0
+- .NET 10.0
 - WPF (Windows Presentation Foundation)
 
 ## Notes

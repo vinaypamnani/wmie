@@ -11,8 +11,13 @@ namespace WmiExplorer.Services;
 
 public class WmiService : IWmiService, IDisposable
 {
+    // How long asynchronous enumeration may go without any callback before we assume callbacks are blocked.
+    // Only used for namespace and class listings, which normally respond quickly; user queries can
+    // legitimately take minutes to return a first result (e.g. Win32_Product).
+    private static readonly TimeSpan NamespaceResponseTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ClassResponseTimeout = TimeSpan.FromSeconds(60);
+
     private readonly ICacheService _cacheService;
-    private readonly List<IDisposable> _disposables = new();
 
     // Cache for provider instances per namespace - using ConcurrentDictionary to avoid lock contention
     private readonly ConcurrentDictionary<string, Dictionary<string, ManagementObject>> _providerCache = new(StringComparer.OrdinalIgnoreCase);
@@ -217,13 +222,23 @@ public class WmiService : IWmiService, IDisposable
     /// <summary>
     /// Executes a WMI query asynchronously, using the specified query string.
     /// </summary>
-    public async Task<IEnumerable<ManagementObject>> ExecuteWmiQueryAsync(
+    public Task<IEnumerable<ManagementObject>> ExecuteWmiQueryAsync(
         ManagementScope scope,
         string queryString,
         bool directRead,
         bool useAmendedQualifiers,
         bool enableLogging = true,
         CancellationToken cancellationToken = default)
+        => ExecuteWmiQueryCoreAsync(scope, queryString, directRead, useAmendedQualifiers, enableLogging, null, cancellationToken);
+
+    private async Task<IEnumerable<ManagementObject>> ExecuteWmiQueryCoreAsync(
+        ManagementScope scope,
+        string queryString,
+        bool directRead,
+        bool useAmendedQualifiers,
+        bool enableLogging,
+        TimeSpan? firstResponseTimeout,
+        CancellationToken cancellationToken)
     {
         // Log.Debug("Executing WMI query: {Query} on scope: {Scope}", queryString, scope.Path?.Path ?? "Unknown");
 
@@ -245,7 +260,7 @@ public class WmiService : IWmiService, IDisposable
             }
             else
             {
-                results = await ExecuteWmiQueryInternal(scope, queryString, userProvidedEnumOptions, cancellationToken);
+                results = await ExecuteWmiQueryInternal(scope, queryString, userProvidedEnumOptions, firstResponseTimeout, cancellationToken);
             }
 
             // Materialize results to a list to avoid multiple enumerations
@@ -288,7 +303,8 @@ public class WmiService : IWmiService, IDisposable
         bool enableLogging = true,
         CancellationToken cancellationToken = default)
     {
-        var results = await ExecuteWmiQueryAsync(scope, queryString, directRead, useAmendedQualifiers, enableLogging, cancellationToken);
+        // cacheResults is only set for class listings
+        var results = await ExecuteWmiQueryCoreAsync(scope, queryString, directRead, useAmendedQualifiers, enableLogging, cacheResults ? ClassResponseTimeout : null, cancellationToken);
         if (cacheResults && scope?.Path?.Path is string nsPath && !string.IsNullOrWhiteSpace(nsPath))
         {
             await CacheNamespaceClassMetadata(nsPath, results);
@@ -336,12 +352,13 @@ public class WmiService : IWmiService, IDisposable
     /// </summary>
     public async Task<IEnumerable<ManagementObject>> GetChildNamespacesAsync(ManagementScope scope, CancellationToken cancellationToken = default)
     {
-        var result = await ExecuteWmiQueryAsync(
+        var result = await ExecuteWmiQueryCoreAsync(
             scope,
             "SELECT * FROM __namespace",
             directRead: false,
             useAmendedQualifiers: false,
             enableLogging: false,
+            NamespaceResponseTimeout,
             cancellationToken);
 
             // Preload providers for the current namespace to improve performance (after core functionality)
@@ -486,14 +503,6 @@ public class WmiService : IWmiService, IDisposable
                 return null;
             }
         }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Finalizer to ensure resources are cleaned up
-    /// </summary>
-    ~WmiService()
-    {
-        Dispose(false);
     }
 
     /// <summary>
@@ -706,6 +715,9 @@ public class WmiService : IWmiService, IDisposable
 
             if (completedTask == timeoutTask)
             {
+                // Cancelling also completes the timeout task; don't report that as a timeout
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // Operation timed out
                 throw new OperationCanceledException($"WMI synchronous operation timed out after {timeoutMs}ms - this may indicate a very large result set or unresponsive WMI provider");
             }
@@ -744,7 +756,6 @@ public class WmiService : IWmiService, IDisposable
         {
             if (e.NewObject is ManagementBaseObject result)
             {
-                _disposables.Add(result);
                 tcs.TrySetResult(result);
             }
             else
@@ -809,12 +820,22 @@ public class WmiService : IWmiService, IDisposable
         ManagementScope scope,
         string queryString,
         EnumerationOptions enumOptions,
+        TimeSpan? firstResponseTimeout,
         CancellationToken cancellationToken)
     {
         var query = new ObjectQuery(queryString);
         var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
-        _disposables.Add(searcher);
-        return await PerformWmiOperationAsync(obs => searcher.Get(obs), cancellationToken);
+        try
+        {
+            return await PerformWmiOperationAsync(obs => searcher.Get(obs), cancellationToken, firstResponseTimeout);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException(
+                $"No response from '{scope.Path?.Server}' after {firstResponseTimeout?.TotalSeconds:0} seconds. " +
+                "A firewall may be blocking asynchronous WMI callbacks to this computer. " +
+                "Switch the operation mode to Synchronous in Options and try again.", ex);
+        }
     }
 
     /// <summary>
@@ -829,25 +850,12 @@ public class WmiService : IWmiService, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var result = new List<ManagementObject>();
         var query = new ObjectQuery(queryString);
-        var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
-        _disposables.Add(searcher);
-
-        ManagementObjectCollection? collection = null;
-        try
+        using var searcher = new ManagementObjectSearcher(scope, query, enumOptions);
+        using var collection = searcher.Get();
+        foreach (ManagementObject obj in collection)
         {
-            collection = searcher.Get();
-            _disposables.Add(collection);
-
-            foreach (ManagementObject obj in collection)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                _disposables.Add(obj);
-                result.Add(obj);
-            }
-        }
-        finally
-        {
-            collection?.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+            result.Add(obj);
         }
         return result;
     }
@@ -936,18 +944,23 @@ public class WmiService : IWmiService, IDisposable
     /// <summary>
     /// Helper for async WMI queries returning a list
     /// </summary>
-    private async Task<List<ManagementObject>> PerformWmiOperationAsync(Action<ManagementOperationObserver> startAction, CancellationToken cancellationToken)
+    /// <param name="firstResponseTimeout">
+    /// If set, throws <see cref="TimeoutException"/> when WMI makes no callback at all within this time.
+    /// Once the first callback arrives, the operation may run as long as it needs.
+    /// </param>
+    internal async Task<List<ManagementObject>> PerformWmiOperationAsync(Action<ManagementOperationObserver> startAction, CancellationToken cancellationToken, TimeSpan? firstResponseTimeout = null)
     {
         var result = new List<ManagementObject>();
         var tcs = new TaskCompletionSource<List<ManagementObject>>();
+        var firstResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observer = new ManagementOperationObserver();
         var cancelCalled = false;
 
         observer.ObjectReady += (sender, e) =>
         {
+            firstResponse.TrySetResult();
             if (e.NewObject is ManagementObject obj)
             {
-                _disposables.Add(obj);
                 result.Add(obj);
             }
         };
@@ -1026,6 +1039,25 @@ public class WmiService : IWmiService, IDisposable
                 Log.Error(ex, "Unexpected error in PerformWmiOperationAsync");
                 tcs.TrySetException(ex);
             }
+
+            if (firstResponseTimeout is TimeSpan timeout)
+            {
+                try
+                {
+                    await Task.WhenAny(firstResponse.Task, tcs.Task).WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Don't wait for the cancel: it can block for as long as the callbacks are blocked
+                    _ = Task.Run(() =>
+                    {
+                        try { observer.Cancel(); }
+                        catch (Exception ex) { Log.Warning(ex, "Error canceling WMI observer after timeout"); }
+                    });
+                    throw;
+                }
+            }
+
             return await tcs.Task.ConfigureAwait(false);
         }
     }
@@ -1268,12 +1300,7 @@ public class WmiService : IWmiService, IDisposable
         {
             if (disposing)
             {
-                foreach (var disposable in _disposables)
-                {
-                    disposable?.Dispose();
-                }
-                _disposables.Clear();
-
+                // Query results belong to the caller; only the provider cache is ours.
                 // Clear provider cache
                 ClearAllProviderCaches();
             }

@@ -222,29 +222,29 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
             var exception = e.ExceptionObject as Exception ?? new Exception("Unknown unhandled exception");
-            HandleUnhandledException(exception, "Unhandled Exception");
+            LogUnhandledException(exception, "Unhandled Exception");
         };
 
         DispatcherUnhandledException += (s, e) =>
         {
-            HandleUnhandledException(e.Exception, "Unhandled Dispatcher Exception");
+            LogUnhandledException(e.Exception, "Unhandled Dispatcher Exception");
             e.Handled = true;
+            Shutdown();
         };
 
+        // Raised on the finalizer thread, long after the failure. Only log here: Shutdown() throws
+        // off the UI thread, and an exception on the finalizer thread kills the process.
         TaskScheduler.UnobservedTaskException += (s, e) =>
         {
-            HandleUnhandledException(e.Exception, "Unobserved Task Exception");
             e.SetObserved();
+            LogUnhandledException(e.Exception, "Unobserved Task Exception");
         };
     }
 
-    private void HandleUnhandledException(Exception exception, string title)
+    private static void LogUnhandledException(Exception exception, string title)
     {
-        string message = $"{title}: {exception?.Message}\n\n{exception?.StackTrace}";
+        string message = $"{title}: {exception.Message}\n\n{exception.StackTrace}";
         Debug.WriteLine($"[Unhandled Exception] {message}");
-        Log.Error(exception!, message);
-
-        // Ensure the application exits after showing the error
-        Application.Current?.Shutdown();
+        Log.Error(exception, message);
     }
 }

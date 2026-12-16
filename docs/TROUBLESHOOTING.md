@@ -26,6 +26,11 @@ Common issues and solutions for WMI Explorer.
 - Verify the remote computer is accessible on the network
 - Try using the connection options dialog to specify authentication and impersonation settings
 
+### Remote Connection Succeeds but Namespaces or Classes Don't Load
+- In Asynchronous mode, the remote computer opens a connection back to your computer to return results, and a firewall can block it
+- Switch the operation mode to Synchronous in Options and try again
+- To keep using Asynchronous mode, allow inbound WMI callbacks on the computer running WMI Explorer (the "Windows Management Instrumentation (ASync-In)" firewall rule)
+
 ## Query Issues
 
 ### "Invalid Query"

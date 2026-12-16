@@ -341,7 +341,8 @@ public partial class MethodExecutionDialogViewModel : MessagingViewModelBase
                 mainWindow,
                 _method,
                 managementScope,
-                parameterValues);
+                parameterValues,
+                _instance?.Path.RelativePath);
 
             Log.Information("Generated PowerShell script for method: {MethodName} of class: {ClassName} with {ParameterCount} parameters",
                 MethodName, ClassName, parameterValues.Count);
