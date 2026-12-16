@@ -10,8 +10,8 @@ Instructions for building WMI Explorer from source code.
 
 ## Requirements
 
-- .NET 8.0 SDK
-- Visual Studio 2022 or VS Code with C# extension
+- .NET 10.0 SDK
+- Visual Studio 2026 or VS Code with C# extension
 - Windows 10/11 or Windows Server 2016+ (for running the application)
 
 ## Build Steps

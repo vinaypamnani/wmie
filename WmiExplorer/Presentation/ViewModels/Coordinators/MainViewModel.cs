@@ -606,7 +606,7 @@ Features:
 • Advanced filtering and search capabilities
 • Modern, responsive UI
 
-Built with .NET 8 and WPF
+Built with .NET 10 and WPF
 
 © 2025 Vinay Pamnani";
 

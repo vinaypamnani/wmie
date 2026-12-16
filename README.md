@@ -1,6 +1,6 @@
 # WMI Explorer
 
-A modern Windows desktop application for exploring and managing Windows Management Instrumentation (WMI) namespaces, classes, instances, properties, and methods. Built with WPF and .NET 8.0.
+A modern Windows desktop application for exploring and managing Windows Management Instrumentation (WMI) namespaces, classes, instances, properties, and methods. Built with WPF and .NET 10.0.
 
 > **Note:** This project replaces [wmie2](https://github.com/vinaypamnani/wmie2). Please use this repository for the latest version.
 
@@ -26,7 +26,7 @@ A modern Windows desktop application for exploring and managing Windows Manageme
 ### Prerequisites
 
 - Windows 10/11 or Windows Server 2016+
-- .NET 8.0 Runtime (if running published binaries)
+- .NET 10.0 Desktop Runtime (not needed for the Standalone download)
 - Administrator privileges (recommended for full WMI access)
 
 ### Running the Application

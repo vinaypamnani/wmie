@@ -85,7 +85,7 @@ xmlns:pg="clr-namespace:WmiExplorer.PropertyGrid;assembly=WmiExplorer.PropertyGr
 
 ## Notes
 
-- The control requires WPF and .NET 8.0 or later.
+- The control requires WPF and .NET 10.0 or later.
 - All property and category logic is handled internally; you can extend via the provided abstractions.
 
 ## License
